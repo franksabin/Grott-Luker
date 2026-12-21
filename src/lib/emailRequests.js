@@ -96,14 +96,18 @@ export const EMAIL_REQUESTS = {
       'We would like to check whether your federal withholding is on track for the year so there are no surprises in April. Please reply with the following (a photo of your most recent pay stub covers most of it):',
     questions: [
       'Your most recent pay stub: year-to-date taxable wages and year-to-date federal withholding',
-      'How often you are paid (weekly, biweekly, semimonthly, monthly) and how many paychecks you have received so far this year',
+      'How often you are paid (weekly, biweekly, semimonthly, monthly), how many paychecks you will receive this year, and how many you have received so far',
       'The same two year-to-date figures from your spouse’s pay stub, if filing jointly',
       'Any bonus, commission, or stock vesting still expected this year',
-      'Other income without withholding — interest, dividends, side income, retirement distributions',
+      'Social Security benefits for the year and any federal tax withheld from them',
+      'IRA, pension or annuity distributions for the year (received and still expected) and the federal tax withheld from them',
+      'Other income without withholding — interest, dividends, side income',
+      'Any HSA contributions you made directly (not through payroll) and any deductible IRA contributions',
     ],
     // Things the CPA most likely already has (last year's return and standing facts). They print last so they can be deleted before sending.
     onFile: [
       'Whether you expect to itemize, and any credits you usually claim (children, dependent care, education)',
+      'Birth year for you and your spouse',
     ],
   },
 
