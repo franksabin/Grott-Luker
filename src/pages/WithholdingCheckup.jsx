@@ -19,7 +19,8 @@ import {
 import { StackedBar, BarCompare, TONE } from '../components/charts.jsx'
 import { PrintDoc, PrintPage, PrintBand, PrintPageHead, PrintSection, PrintFeature, PrintTiles, PrintRows, PrintProse, PrintNote, PrintInputs, PrintAssumptions, PrintFooter, PrintCols } from '../components/PrintReport.jsx'
 import { money, toNumber, percent } from '../lib/format.js'
-import { ordinaryTax, marginalOrdinaryRate, STANDARD_DEDUCTION, TAX_YEAR } from '../lib/tax.js'
+import { TAX_YEAR, ADDITIONAL_STANDARD } from '../lib/tax.js'
+import { computeWithholding as compute } from '../lib/withholding.js'
 
 const FILING = [
   { value: 'married', label: 'Married filing jointly' },
@@ -36,6 +37,12 @@ const FREQ = [
 const MODE = [
   { value: 'paystub', label: 'A recent pay stub' },
   { value: 'plug', label: 'Known tax — just the plug' },
+]
+
+const AGE65 = [
+  { value: '0', label: 'None' },
+  { value: '1', label: 'One' },
+  { value: '2', label: 'Both' },
 ]
 
 const DEDUCTION = [
@@ -62,8 +69,17 @@ const BLANK = {
   itemized: '0',
   credits: '0',
   estimatedPayments: '0',
+  paychecksThisYear: '',
+  age65: '0',
+  adjustments: '0',
+  ssBenefits: '0',
+  ssWithholding: '0',
+  retirementDist: '0',
+  retirementWithholding: '0',
 }
 
+// A working retiree: still drawing a biweekly paycheck in a 27-paycheck year, both spouses on Social Security
+// with nothing withheld from it, IRA withdrawals with 5% withheld, and an HSA funded outside payroll.
 const SAMPLE = {
   mode: 'paystub',
   knownTax: '',
@@ -72,17 +88,24 @@ const SAMPLE = {
   remainingChecks: '0',
   filing: 'married',
   frequency: '26',
+  paychecksThisYear: '27',
+  age65: '2',
   periodsPaid: '18',
-  ytdWages: '112500',
-  ytdWithholding: '13400',
-  spouseYtdWages: '58200',
-  spouseYtdWithholding: '4900',
-  bonus: '15000',
-  otherIncome: '6500',
+  ytdWages: '72000',
+  ytdWithholding: '6200',
+  spouseYtdWages: '',
+  spouseYtdWithholding: '',
+  bonus: '0',
+  otherIncome: '2500',
+  adjustments: '4300',
   deductionType: 'standard',
   itemized: '',
-  credits: '4000',
+  credits: '0',
   estimatedPayments: '0',
+  ssBenefits: '31200',
+  ssWithholding: '0',
+  retirementDist: '24000',
+  retirementWithholding: '1200',
 }
 
 // Standalone plug: the preparer already knows the year's tax and just needs the
@@ -98,127 +121,6 @@ const SAMPLE_PLUG = {
   estimatedPayments: '0',
 }
 
-function compute(form) {
-  const filing = form.filing === 'single' ? 'single' : 'married'
-  const plugMode = form.mode === 'plug'
-  const estPayments = toNumber(form.estimatedPayments)
-  const stdDed = STANDARD_DEDUCTION[filing]
-
-  let periodsTotal, periodsPaid, remaining
-  let ytdWages, ytdWH, spWages, spWH, bonus, other, credits
-  let perWages, perWH, spPerWages, spPerWH
-  let projWages, projSpouseWages, projIncome
-  let effectiveDeduction, usingStandardAnyway, taxable, grossTax, projTax, marginal
-
-  if (plugMode) {
-    // Standalone plug: the year's federal tax is known; only the withholding side is projected.
-    remaining = Math.max(0, Math.round(toNumber(form.remainingChecks)))
-    periodsTotal = remaining
-    periodsPaid = 0
-    ytdWages = 0
-    ytdWH = toNumber(form.withheldToDate)
-    spWages = 0
-    spWH = 0
-    bonus = 0
-    other = 0
-    credits = 0
-    perWages = 0
-    perWH = toNumber(form.perCheckNow)
-    spPerWages = 0
-    spPerWH = 0
-    projWages = 0
-    projSpouseWages = 0
-    projIncome = 0
-    effectiveDeduction = 0
-    usingStandardAnyway = false
-    taxable = 0
-    grossTax = Math.max(0, toNumber(form.knownTax))
-    projTax = grossTax
-    marginal = 0
-  } else {
-    periodsTotal = Math.max(1, Math.round(toNumber(form.frequency) || 26))
-    periodsPaid = Math.min(periodsTotal, Math.max(0, Math.round(toNumber(form.periodsPaid))))
-    remaining = Math.max(0, periodsTotal - periodsPaid)
-
-    ytdWages = toNumber(form.ytdWages)
-    ytdWH = toNumber(form.ytdWithholding)
-    spWages = filing === 'married' ? toNumber(form.spouseYtdWages) : 0
-    spWH = filing === 'married' ? toNumber(form.spouseYtdWithholding) : 0
-    bonus = toNumber(form.bonus)
-    other = toNumber(form.otherIncome)
-    credits = toNumber(form.credits)
-
-    const pace = (ytd) => (periodsPaid > 0 ? ytd / periodsPaid : 0)
-    perWages = pace(ytdWages)
-    perWH = pace(ytdWH)
-    spPerWages = pace(spWages)
-    spPerWH = pace(spWH)
-
-    projWages = ytdWages + perWages * remaining + bonus
-    projSpouseWages = spWages + spPerWages * remaining
-    projIncome = projWages + projSpouseWages + other
-
-    const itemized = toNumber(form.itemized)
-    const deduction = form.deductionType === 'itemized' ? Math.max(itemized, 0) : stdDed
-    usingStandardAnyway = form.deductionType === 'itemized' && itemized < stdDed
-    effectiveDeduction = Math.max(deduction, form.deductionType === 'itemized' ? 0 : stdDed)
-
-    taxable = Math.max(0, projIncome - effectiveDeduction)
-    grossTax = ordinaryTax(taxable, filing)
-    projTax = Math.max(0, grossTax - credits)
-    marginal = marginalOrdinaryRate(taxable, filing)
-  }
-
-  const projWithholding = ytdWH + perWH * remaining + spWH + spPerWH * remaining
-  const projPaid = projWithholding + estPayments
-  const gap = projTax - projPaid // + = balance due, - = refund
-
-  // The plug: one-time extra federal withholding (bonus, RSU vest, retirement
-  // distribution) before year-end that lands the return at $0 with everything
-  // else on pace. Withholding is deemed paid evenly through the year (§6654(g)),
-  // so a December plug counts for all four quarters.
-  const plug = Math.max(0, gap)
-
-  // One number for the W-4: total federal withholding per remaining primary
-  // paycheck that lands the return at $0, given everything else on pace.
-  // neededFromPrimary = gap + perWH × remaining, so target = current ± change.
-  // Per-paycheck figures are whole dollars (W-4 entries are whole dollars):
-  // an extra rounds up so the gap is closed, a reduction rounds down so the
-  // refund is not overshot, and the three rows foot exactly.
-  const neededFromPrimary = Math.max(0, projTax - estPayments - ytdWH - spWH - spPerWH * remaining)
-  const perWHRounded = Math.round(perWH)
-  const extraPerCheck = remaining > 0 && gap > 0 ? Math.ceil(gap / remaining) : 0
-  // A reduction cannot exceed what is actually being withheld from each
-  // paycheck; whatever is left of the refund is locked in whatever the W-4 says.
-  const reduceUncapped = remaining > 0 && gap < 0 ? Math.abs(gap) / remaining : 0
-  const reduceCapped = reduceUncapped > perWHRounded
-  const reducePerCheck = reduceCapped ? perWHRounded : Math.floor(reduceUncapped)
-  const refundLocked = gap < 0 ? Math.max(0, Math.abs(gap) - reducePerCheck * remaining) : 0
-  const targetPerCheck = remaining > 0 ? (gap > 0 ? perWHRounded + extraPerCheck : Math.max(0, perWHRounded - reducePerCheck)) : 0
-
-  // Penalty exposure under the 90% current-year test (prior-year test lives in
-  // the Estimated Tax tool). §6654(e)(1): no underpayment penalty at all when
-  // the tax after withholding is under $1,000 — estimated payments do not count
-  // toward that $1,000 test (Form 2210, Part I).
-  const ninety = 0.9 * projTax
-  const penaltyDeMinimis = projTax - projWithholding < 1000
-  const penaltyShortfall = penaltyDeMinimis ? 0 : Math.max(0, ninety - projPaid)
-  const extraToSafeHarbor = remaining > 0 ? Math.ceil(penaltyShortfall / remaining) : 0
-
-  const coverage = projTax > 0 ? projPaid / projTax : 1
-
-  return {
-    plugMode, plug,
-    filing, periodsTotal, periodsPaid, remaining,
-    ytdWages, ytdWH, spWages, spWH, bonus, other, credits, estPayments,
-    perWages, perWH, perWHRounded, projWages, projSpouseWages, projIncome,
-    deduction: effectiveDeduction, usingStandardAnyway, stdDed,
-    taxable, grossTax, projTax, marginal,
-    projWithholding, projPaid, gap, extraPerCheck, reducePerCheck, reduceCapped, refundLocked, targetPerCheck, neededFromPrimary,
-    ninety, penaltyDeMinimis, penaltyShortfall, extraToSafeHarbor, coverage,
-  }
-}
-
 export default function WithholdingCheckup() {
   const [form, setForm] = useState(BLANK)
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }))
@@ -228,23 +130,27 @@ export default function WithholdingCheckup() {
       { label: 'Federal tax for the year', formula: 'as entered (from the projection or the preparer’s software)', result: money(r.projTax, 2) },
       { label: 'Withholding through year-end', formula: `${money(r.ytdWH, 2)} to date + ${r.remaining} × ${money(r.perWH, 2)} per remaining paycheck${r.estPayments > 0 ? ` + estimated payments ${money(r.estPayments, 2)}` : ''}`, result: money(r.projPaid, 2) },
     ] : [
-    { label: 'Pay periods', formula: `${r.periodsTotal} per year − ${r.periodsPaid} paid`, result: `${r.remaining} remaining` },
+    { label: 'Pay periods', formula: `${r.periodsTotal} this year${r.paychecksOverridden ? ` (entered; ${r.periodsDefault} in a usual year)` : ''} − ${r.periodsPaid} paid`, result: `${r.remaining} remaining` },
     { label: 'Per-period pace', formula: `wages ${money(r.ytdWages, 2)} ÷ ${r.periodsPaid} · withholding ${money(r.ytdWH, 2)} ÷ ${r.periodsPaid}`, result: `${money(r.perWages, 2)} · ${money(r.perWH, 2)}` },
     { label: 'Projected wages (primary)', formula: `${money(r.ytdWages, 2)} + ${r.remaining} × ${money(r.perWages, 2)} + bonus ${money(r.bonus, 2)}`, result: money(r.projWages, 2) },
     ...(r.spWages > 0 ? [{ label: 'Projected wages (spouse)', formula: `${money(r.spWages, 2)} + ${r.remaining} × ${money(r.spWages / Math.max(1, r.periodsPaid), 2)}`, result: money(r.projSpouseWages, 2) }] : []),
-    { label: 'Total income', formula: `${money(r.projWages, 2)}${r.spWages > 0 ? ` + ${money(r.projSpouseWages, 2)}` : ''} + other ${money(r.other, 2)}`, result: money(r.projIncome, 2) },
-    { label: 'Taxable income', formula: `${money(r.projIncome, 2)} − deduction ${money(r.deduction, 2)}`, result: money(r.taxable, 2), note: r.usingStandardAnyway ? 'Itemized total was below the standard deduction, so the standard deduction is used.' : undefined },
+    ...(r.ssBenefits > 0 ? [{ label: 'Taxable Social Security', formula: `provisional income ${money(Math.max(0, r.projWages + r.projSpouseWages + r.other + r.retDist - r.adjustments) + r.ssBenefits / 2, 2)} (income before Social Security, less adjustments, + half of ${money(r.ssBenefits, 2)} in benefits) against the ${r.filing === 'single' ? '$25,000 / $34,000' : '$32,000 / $44,000'} thresholds`, result: `${money(r.ssTaxable, 2)} (${percent((r.ssTaxable / r.ssBenefits) * 100, 0)} of benefits)` }] : []),
+    { label: 'Total income', formula: `${money(r.projWages, 2)}${r.spWages > 0 ? ` + ${money(r.projSpouseWages, 2)}` : ''} + other ${money(r.other, 2)}${r.retDist > 0 ? ` + retirement distributions ${money(r.retDist, 2)}` : ''}${r.ssBenefits > 0 ? ` + taxable Social Security ${money(r.ssTaxable, 2)}` : ''}`, result: money(r.projIncome, 2) },
+    ...(r.adjustments > 0 ? [{ label: 'Adjusted gross income', formula: `${money(r.projIncome, 2)} − adjustments to income ${money(r.adjustments, 2)}`, result: money(r.agi, 2) }] : []),
+    { label: 'Taxable income', formula: `${money(r.agi, 2)} − deduction ${money(r.deduction, 2)}${r.age65 > 0 && !(form.deductionType === 'itemized' && !r.usingStandardAnyway) ? ` (standard, including ${r.age65} × ${money(ADDITIONAL_STANDARD[r.filing], 2)} for age 65 or older)` : ''}${r.age65 > 0 ? ` − senior deduction ${money(r.senior, 2)}` : ''}`, result: money(r.taxable, 2), note: r.usingStandardAnyway ? 'Itemized total was below the standard deduction, so the standard deduction is used.' : undefined },
     { label: 'Federal tax by bracket', formula: `${TAX_YEAR} ${r.filing === 'single' ? 'single' : 'MFJ'} brackets applied to ${money(r.taxable, 2)} (marginal ${percent(r.marginal * 100, 0)})`, result: money(r.grossTax, 2) },
     { label: 'Less credits', formula: `${money(r.grossTax, 2)} − ${money(r.credits, 2)}`, result: money(r.projTax, 2) },
-    { label: 'Projected withholding', formula: `${money(r.ytdWH + r.spWH, 2)} to date + ${r.remaining} × ${money(r.perWH + r.spWH / Math.max(1, r.periodsPaid), 2)}${r.estPayments > 0 ? ` + estimated payments ${money(r.estPayments, 2)}` : ''}`, result: money(r.projPaid, 2) },
+    { label: 'Projected withholding', formula: `${money(r.ytdWH + r.spWH, 2)} to date + ${r.remaining} × ${money(r.perWH + r.spWH / Math.max(1, r.periodsPaid), 2)}${r.ssWH > 0 ? ` + Social Security ${money(r.ssWH, 2)}` : ''}${r.retWH > 0 ? ` + retirement distributions ${money(r.retWH, 2)}` : ''}${r.estPayments > 0 ? ` + estimated payments ${money(r.estPayments, 2)}` : ''}`, result: money(r.projPaid, 2) },
     ]),
     { label: r.gap > 0 ? 'Shortfall' : 'Overpayment', formula: `${money(r.projTax, 2)} − ${money(r.projPaid, 2)}`, result: money(Math.abs(r.gap), 2) },
     ...(r.gap > 0 ? [{ label: 'Plug withholding to land at $0', formula: 'the shortfall, withheld once before December 31 (bonus, RSU vest, or a retirement distribution with federal tax withheld); withholding is deemed paid evenly through the year, so the timing does not matter for the penalty', result: money(r.plug) }] : []),
-    ...(r.remaining > 0 ? [{ label: 'Withholding per paycheck to land at $0', formula: `(${money(r.projTax, 2)} − estimates ${money(r.estPayments, 2)} − withheld so far ${money(r.ytdWH + r.spWH, 2)}${r.spWages > 0 ? ` − spouse on pace ${money(r.spWH / Math.max(1, r.periodsPaid) * r.remaining, 2)}` : ''}) ÷ ${r.remaining} = ${money(r.neededFromPrimary / r.remaining, 2)}`, result: money(r.targetPerCheck), note: `Whole dollars: current ${money(r.perWH, 2)} per paycheck ${r.gap > 0 ? `+ ${money(r.extraPerCheck)} extra` : `− ${money(r.reducePerCheck)} reduction${r.reduceCapped ? ' (capped at current withholding)' : ''}`}.` }] : []),
+    ...(r.remaining > 0 ? [{ label: 'Withholding per paycheck to land at $0', formula: `(${money(r.projTax, 2)} − estimates ${money(r.estPayments, 2)} − withheld so far ${money(r.ytdWH + r.spWH, 2)}${r.spWages > 0 ? ` − spouse on pace ${money(r.spWH / Math.max(1, r.periodsPaid) * r.remaining, 2)}` : ''}${r.retirementWH > 0 ? ` − Social Security & retirement ${money(r.retirementWH, 2)}` : ''}) ÷ ${r.remaining} = ${money(r.neededFromPrimary / r.remaining, 2)}`, result: money(r.targetPerCheck), note: `Whole dollars: current ${money(r.perWH, 2)} per paycheck ${r.gap > 0 ? `+ ${money(r.extraPerCheck)} extra` : `− ${money(r.reducePerCheck)} reduction${r.reduceCapped ? ' (capped at current withholding)' : ''}`}.` }] : []),
     ...(r.remaining > 0 && r.gap > 0 ? [
       { label: 'Extra per paycheck to close the gap', formula: `${money(r.gap, 2)} ÷ ${r.remaining}, rounded up to the next dollar`, result: money(r.extraPerCheck) },
       { label: 'Minimum for the 90% test', formula: r.penaltyDeMinimis ? `tax after withholding ${money(r.projTax - r.projWithholding, 2)} < $1,000 → no penalty` : `max(0, 90% × ${money(r.projTax, 2)} − ${money(r.projPaid, 2)}) ÷ ${r.remaining}, rounded up`, result: money(r.extraToSafeHarbor) },
     ] : []),
+    ...(r.ssOption ? [{ label: 'Social Security withholding rate (Form W-4V)', formula: `(${money(r.ssWH, 2)} withheld now + ${money(r.gap, 2)} gap) ÷ ${money(r.ssBenefits, 2)} = ${percent(((r.ssWH + r.gap) / r.ssBenefits) * 100, 1)} → next W-4V rate (7, 10, 12 or 22%)${r.ssOption.leftover > 0 ? `; ${money(r.ssOption.leftover, 2)} above 22% ÷ ${r.periodsTotal} paychecks` : ''}`, result: `${percent(r.ssOption.rate * 100, 0)}${r.ssOption.leftover > 0 ? ` + ${money(r.ssOption.leftoverPerCheck)} per paycheck` : ''}`, note: 'A full year at this rate; a rate set now changes only the benefits still to come.' }] : []),
+    ...(r.retOption ? [{ label: 'Retirement distribution withholding rate (Form W-4R / W-4P)', formula: `(${money(r.retWH, 2)} withheld now + ${money(r.gap, 2)} gap) ÷ ${money(r.retDist, 2)}, rounded up to a whole percent${r.retOption.leftover > 0 ? `, capped at 100%; ${money(r.retOption.leftover, 2)} left ÷ ${r.periodsTotal} paychecks` : ''}`, result: `${percent(r.retOption.rate * 100, 0)}${r.retOption.leftover > 0 ? ` + ${money(r.retOption.leftoverPerCheck)} per paycheck` : ''}`, note: 'A full year at this rate; a rate set now changes only the distributions still to come.' }] : []),
     ...(r.remaining > 0 && r.gap < 0 ? [
       { label: 'Reduction per paycheck', formula: `${money(Math.abs(r.gap), 2)} ÷ ${r.remaining} = ${money(Math.abs(r.gap) / r.remaining, 2)}, rounded down${r.reduceCapped ? `, capped at the ${money(r.perWHRounded)} being withheld` : ''}`, result: money(r.reducePerCheck), note: r.reduceCapped ? `${money(r.refundLocked, 2)} of the refund is locked in even at $0 withholding.` : undefined },
     ] : []),
@@ -277,6 +183,12 @@ export default function WithholdingCheckup() {
             ? { label: 'Plug needed', value: '$0', tone: 'good', note: r.gap < 0 ? `withholding already covers the tax, with ${money(Math.abs(r.gap))} to spare` : 'withholding exactly covers the tax' }
             : { label: 'Change per paycheck', value: '$0', note: 'withholding is on target' }
 
+  // The same rates as a result line on screen: first one on the left, second on the right.
+  const sourceCallouts = [
+    ...(r.ssOption ? [{ label: `Or, for a full year like this one: Social Security withholding (W\u20114V)${r.ssOption.leftover > 0 ? ` + ${money(r.ssOption.leftoverPerCheck)} per paycheck` : ''}`, value: percent(r.ssOption.rate * 100, 0) }] : []),
+    ...(r.retOption ? [{ label: `${r.ssOption ? 'Or' : 'Or, for a full year like this one:'} IRA / pension withholding (W\u20114R or W\u20114P)${r.retOption.leftover > 0 ? ` + ${money(r.retOption.leftoverPerCheck)} per paycheck` : ''}`, value: percent(r.retOption.rate * 100, 0) }] : []),
+  ]
+
   // Shared copy — the screen Narrative / Note and the print prose / note render the same JSX.
   const narrative = (
     <>
@@ -307,7 +219,7 @@ export default function WithholdingCheckup() {
   const howToNote = owes && r.remaining > 0
     ? (
         <>
-          Two ways to close the gap. <strong>The plug:</strong> have {money(r.plug)} of federal tax withheld once before December 31 — ask payroll to take it from a bonus or the final paychecks, or take a retirement distribution with that much withheld. Withholding counts as paid evenly across the year, so even a December plug avoids the underpayment penalty. <strong>Per paycheck:</strong> on a new Form W-4, enter {money(r.extraPerCheck)} on <strong>Step 4(c)</strong>; it takes effect with the next payroll cycle. With only a few paychecks left, the plug or an estimated payment is the surer route — see the Estimated Tax &amp; Safe Harbor Planner for the prior-year safe harbor.
+          Two ways to close the gap. <strong>The plug:</strong> have {money(r.plug)} of federal tax withheld once before December 31 — ask payroll to take it from a bonus or the final paychecks, or take a retirement distribution with that much withheld{r.retDist > 0 ? ' (an IRA distribution can have up to 100% withheld)' : ''}. Withholding counts as paid evenly across the year, so even a December plug avoids the underpayment penalty. <strong>Per paycheck:</strong> on a new Form W-4, enter {money(r.extraPerCheck)} on <strong>Step 4(c)</strong>; it takes effect with the next payroll cycle. With only a few paychecks left, the plug or an estimated payment is the surer route — see the Estimated Tax &amp; Safe Harbor Planner for the prior-year safe harbor.
         </>
       )
     : !owes && r.remaining > 0 && r.reducePerCheck > 0
@@ -356,7 +268,7 @@ export default function WithholdingCheckup() {
     ['Estimated payments made', money(r.estPayments)],
   ] : [
     ['Filing status', filingLabel],
-    ['Pay frequency', freqLabel],
+    ['Pay frequency', r.paychecksOverridden ? `${freqLabel.replace(/ \(\d+\)$/, '')} (${r.periodsTotal} this year)` : freqLabel],
     ['Pay periods paid so far', `${r.periodsPaid} of ${r.periodsTotal}`],
     ['YTD taxable wages', money(r.ytdWages)],
     ['YTD federal withholding', money(r.ytdWH)],
@@ -368,22 +280,28 @@ export default function WithholdingCheckup() {
       : []),
     ['Bonus or other wages still expected', money(r.bonus)],
     ['Other income (not from wages)', money(r.other)],
+    ...(r.adjustments > 0 ? [['Adjustments to income', money(r.adjustments)]] : []),
+    ...(r.ssBenefits > 0 || r.ssWH > 0 ? [['Social Security / withheld', `${money(r.ssBenefits)} / ${money(r.ssWH)}`]] : []),
+    ...(r.retDist > 0 || r.retWH > 0 ? [['Distributions / withheld', `${money(r.retDist)} / ${money(r.retWH)}`]] : []),
     [
       'Deductions',
       form.deductionType === 'itemized'
         ? `Itemized · ${money(toNumber(form.itemized))}${r.usingStandardAnyway ? ' (standard used)' : ''}`
         : `Standard · ${money(r.stdDed)}`,
     ],
+    ...(r.age65 > 0 ? [['Age 65 or older', r.filing === 'single' ? 'Yes' : r.age65 === 2 ? 'Both spouses' : 'One spouse']] : []),
     ['Tax credits expected', money(r.credits)],
     ['Estimated payments made', money(r.estPayments)],
   ]
   const assumptions = [
-    `Uses ${TAX_YEAR} federal ordinary brackets and the standard deduction. Capital gains, QBI, AMT, the additional Medicare tax, and phaseouts are not modeled.`,
-    'The 2026 senior deduction ($6,000 per person 65+, phased out above $75,000 / $150,000) is not applied because age is not collected. An itemized total is used exactly as entered; the SALT cap and other itemized limits are not applied to it.',
-    'Remaining wages and withholding are projected at the year-to-date pace per pay period; a bonus is added on top with no assumed withholding — enter any bonus withholding as part of YTD once it is paid.',
-    'The plug is the one-time extra federal withholding that lands the return at $0 with everything else on pace. Withholding is treated as paid evenly through the year for penalty purposes (§6654(g)), so a plug taken in December counts for all four quarters; an estimated payment of the same amount would not.',
-    'Per-paycheck figures are whole dollars (an extra rounds up, a reduction rounds down); a reduction is capped at the withholding actually coming out of each paycheck.',
-    'The 90% safe-harbor test uses this year’s projected tax; no penalty applies when tax after withholding (estimated payments excluded) is under $1,000. The 100%/110% prior-year test is in the Estimated Tax tool.',
+    `Uses ${TAX_YEAR} federal brackets. Capital gains, QBI, AMT, the additional Medicare tax, phaseouts, and itemized limits such as the SALT cap are not modeled.`,
+    'Adjustments reduce income before the deduction. Payroll HSA contributions are already out of the pay stub’s taxable wages; do not enter them again.',
+    'Social Security and distributions are full-year amounts; distributions are fully taxable. Taxable Social Security uses the provisional-income test.',
+    'W-4V and W-4R / W-4P rates assume a full year like this one. W-4V allows only 7, 10, 12 or 22%, so the next rate up is shown.',
+    'Age 65 or older adds $1,650 each ($2,050 single) to the standard deduction and the $6,000 senior deduction, phased out over $75,000 / $150,000.',
+    'Wages and withholding follow the year-to-date pace over this year’s paychecks. A bonus has no assumed withholding; add it to YTD once paid.',
+    'The plug is one-time withholding that lands the return at $0. Withholding counts as paid evenly (§6654(g)), so a December plug covers all four quarters.',
+    'Per-paycheck figures are whole dollars. The 90% safe harbor uses this year’s tax, with no penalty under $1,000 owed. Prior-year test: Estimated Tax tool.',
     'State withholding is not modeled. New Hampshire has no wage tax; for MA/ME clients a separate state check applies.',
     'This is a planning estimate from a single pay stub, not a substitute for a completed Form W-4 worksheet.',
   ]
@@ -393,7 +311,7 @@ export default function WithholdingCheckup() {
     ? [
         {
           label: married
-            ? `Primary earner’s federal withholding per paycheck to land at $0 (${r.remaining} left, spouse on pace)`
+            ? `Primary earner’s federal withholding per paycheck to land at $0 (${r.remaining} left${r.spWages > 0 ? ', spouse on pace' : ''})`
             : `Federal withholding per paycheck to land at $0 (${r.remaining} paychecks left)`,
           value: r.targetPerCheck > 0 ? money(r.targetPerCheck) : '$0 — already covered',
         },
@@ -403,6 +321,7 @@ export default function WithholdingCheckup() {
               { label: 'Plug — one-time federal withholding before December 31 to land at $0', value: money(r.plug), total: true },
               { label: 'Or extra withholding per paycheck — Form W-4, Step 4(c)', value: money(r.extraPerCheck) },
               { label: 'Minimum extra per paycheck to avoid an underpayment penalty (90% test)', value: r.penaltyDeMinimis ? 'None — under $1,000' : money(r.extraToSafeHarbor), sub: true },
+              ...(sourceCallouts.length ? [{ label: `Or, for a full year like this one: ${[r.ssOption ? 'W-4V on Social Security' : '', r.retOption ? 'W-4R / W-4P on distributions' : ''].filter(Boolean).join(' / ')}${[r.ssOption, r.retOption].some((o) => o && o.leftover > 0) ? ' (+ paycheck)' : ''}`, value: [r.ssOption, r.retOption].filter(Boolean).map((o) => percent(o.rate * 100, 0)).join(' / ') }] : []),
             ]
           : r.reducePerCheck > 0
             ? [
@@ -428,7 +347,8 @@ export default function WithholdingCheckup() {
   ]
   const coverageData = [
     { label: 'Withheld to date', value: r.ytdWH + r.spWH, color: TONE.navy },
-    { label: 'Remaining paychecks (current pace)', value: r.projWithholding - r.ytdWH - r.spWH, color: TONE.accent },
+    { label: 'Remaining paychecks (current pace)', value: r.wageWithholding - r.ytdWH - r.spWH, color: TONE.accent },
+    ...(r.retirementWH > 0 ? [{ label: 'Social Security & retirement withholding', value: r.retirementWH, color: TONE.net }] : []),
     ...(r.estPayments > 0 ? [{ label: 'Estimated payments', value: r.estPayments, color: TONE.debt }] : []),
     ...(owes ? [{ label: 'Shortfall', value: r.gap, color: TONE.tax }] : []),
   ]
@@ -477,7 +397,7 @@ export default function WithholdingCheckup() {
       {/* Page 2: the coverage bar full width, then the income→balance ladder beside the two short row
           lists. The ladder's worst case (married, bonus, other income, credits, estimated payments) is
           13 rows, which the side-by-side layout absorbs without compact. */}
-      <PrintPage last>
+      <PrintPage last compact={(r.retDist > 0 || r.ssBenefits > 0) && (married && r.projSpouseWages > 0 || r.bonus > 0 || r.credits > 0 || r.estPayments > 0)}>
         <PrintPageHead title="Withholding Checkup" right={today} />
         <PrintSection title="Covering the projected tax" note={owes ? `${money(r.projTax)} of tax · ${percent(r.coverage * 100, 0)} covered on pace` : `${money(r.projPaid)} paid against ${money(r.projTax)} of tax`} className="pr-chart">
           {/* The legend is the "Where the money comes from" rows below (they add $ and % share). */}
@@ -501,12 +421,14 @@ export default function WithholdingCheckup() {
                 ...(r.bonus > 0 ? [{ label: 'Bonus or other wages still expected', value: money(r.bonus) }] : []),
                 ...(married && r.projSpouseWages > 0 ? [{ label: 'Projected wages (spouse)', value: money(r.projSpouseWages) }] : []),
                 ...(r.other > 0 ? [{ label: 'Other income', value: money(r.other) }] : []),
-                { label: 'Deduction', value: `−${money(r.deduction)}`, sub: true },
+                ...(r.retDist > 0 ? [{ label: 'IRA, pension & annuity distributions', value: money(r.retDist) }] : []),
+                ...(r.ssBenefits > 0 ? [{ label: `Taxable Social Security (${percent((r.ssTaxable / r.ssBenefits) * 100, 0)} of ${money(r.ssBenefits)})`, value: money(r.ssTaxable) }] : []),
+                { label: r.adjustments > 0 ? `Adjustments and ${r.senior > 0 ? 'deductions incl. senior' : 'deduction'}` : r.senior > 0 ? 'Deductions, including the senior deduction' : 'Deduction', value: `−${money(r.adjustments + r.deduction + r.senior)}`, sub: true },
                 { label: 'Taxable income', value: money(r.taxable) },
                 { label: `Federal tax (marginal ${percent(r.marginal * 100, 0)})`, value: money(r.grossTax) },
                 ...(r.credits > 0 ? [{ label: 'Credits', value: `−${money(r.credits)}`, sub: true }] : []),
                 { label: 'Projected tax', value: money(r.projTax), total: true },
-                { label: 'Projected withholding (current pace)', value: money(r.projWithholding) },
+                { label: r.retirementWH > 0 ? 'Withholding, all sources' : 'Projected withholding (current pace)', value: money(r.projWithholding) },
                 ...(r.estPayments > 0 ? [{ label: 'Estimated payments', value: money(r.estPayments), sub: true }] : []),
                 { label: owes ? 'Balance due' : 'Refund', value: money(Math.abs(r.gap)), total: true },
               ]}
@@ -583,14 +505,24 @@ export default function WithholdingCheckup() {
           <>
           <Panel title="From the most recent pay stub">
             <SegmentedField label="Filing status" value={form.filing} onChange={set('filing')} options={FILING} />
-            <PillField label="Pay frequency" value={form.frequency} onChange={set('frequency')} options={FREQ} />
-            <NumberField
-              label="Pay periods paid so far this year"
-              value={form.periodsPaid}
-              onChange={set('periodsPaid')}
-              info="Count the paychecks received to date. The tool assumes the same pay and withholding continue for the remaining periods."
-              hint={r.periodsPaid > 0 ? `${r.remaining} paychecks remain of ${r.periodsTotal}` : undefined}
-            />
+            <PillField label="Pay frequency" value={form.frequency} onChange={(v) => setForm((f) => ({ ...f, frequency: v, paychecksThisYear: '' }))} options={FREQ} />
+            <div className="field-row">
+              <NumberField
+                label="Paychecks this year"
+                value={form.paychecksThisYear}
+                onChange={set('paychecksThisYear')}
+                placeholder={String(r.periodsDefault)}
+                info="Leave blank for the usual count. Depending on where paydays fall, some years have 27 biweekly or 53 weekly paychecks; check the payroll calendar."
+                hint={r.paychecksOverridden ? `Usually ${r.periodsDefault}` : undefined}
+              />
+              <NumberField
+                label="Pay periods paid so far"
+                value={form.periodsPaid}
+                onChange={set('periodsPaid')}
+                info="Count the paychecks received to date. The tool assumes the same pay and withholding continue for the remaining periods."
+                hint={r.periodsPaid > 0 ? `${r.remaining} paychecks remain of ${r.periodsTotal}` : undefined}
+              />
+            </div>
             <div className="field-row">
               <MoneyField label="YTD taxable wages" value={form.ytdWages} onChange={set('ytdWages')} info="Federal taxable wages year-to-date (after pre-tax 401(k), health premiums, etc.)." />
               <MoneyField label="YTD federal withholding" value={form.ytdWithholding} onChange={set('ytdWithholding')} />
@@ -603,11 +535,30 @@ export default function WithholdingCheckup() {
             ) : null}
           </Panel>
 
-          <RefinePanel summary="bonus, other income, deductions, credits, estimated payments">
+          <RefinePanel title="Social Security & retirement income" summary="benefits, IRA and pension distributions, and what is withheld from them">
+            <div className="field-row">
+              <MoneyField label="Social Security for the year" value={form.ssBenefits} onChange={set('ssBenefits')} info="Gross benefits for the full year, both spouses combined (Form SSA-1099, box 5): the monthly benefit before Medicare premiums, times 12." />
+              <MoneyField label="Federal tax withheld from it" value={form.ssWithholding} onChange={set('ssWithholding')} info="Full year. Set on Form W-4V at 7, 10, 12 or 22% of each benefit (SSA-1099, box 6)." />
+            </div>
+            <div className="field-row">
+              <MoneyField label="IRA, pension & annuity distributions" value={form.retirementDist} onChange={set('retirementDist')} info="Taxable amount for the full year, received so far plus still expected (Form 1099-R, box 2a). Leave out Roth and rolled-over amounts." />
+              <MoneyField label="Federal tax withheld from them" value={form.retirementWithholding} onChange={set('retirementWithholding')} info="Full year (Form 1099-R, box 4)." />
+            </div>
+            <SegmentedField label="Age 65 or older" value={married ? form.age65 : form.age65 === '0' ? '0' : '1'} onChange={set('age65')} options={married ? AGE65 : [{ value: '0', label: 'No' }, { value: '1', label: 'Yes' }]} />
+          </RefinePanel>
+
+          <RefinePanel summary="bonus, other income, adjustments, deductions, credits, estimated payments">
             <div className="field-row">
               <MoneyField label="Bonus or other wages still expected" value={form.bonus} onChange={set('bonus')} info="Wages beyond the regular pace — a year-end bonus, RSU vest, commission." />
-              <MoneyField label="Other income (not from wages)" value={form.otherIncome} onChange={set('otherIncome')} info="Interest, dividends, side income, retirement distributions — anything with little or no withholding." />
+              <MoneyField label="Other income (not from wages)" value={form.otherIncome} onChange={set('otherIncome')} info="Interest, dividends, side income — anything with little or no withholding. Social Security and retirement distributions have their own lines above." />
             </div>
+            <MoneyField
+              label="Adjustments to income"
+              value={form.adjustments}
+              onChange={set('adjustments')}
+              info="Deductions taken whether or not the client itemizes: HSA contributions made outside payroll, deductible traditional IRA contributions, half of self-employment tax, student loan interest."
+              hint="Do not include HSA or 401(k) money taken out of the paycheck — it is already left out of the taxable wages on the pay stub."
+            />
             <div className="field-row">
               <SegmentedField label="Deductions" value={form.deductionType} onChange={set('deductionType')} options={DEDUCTION} />
               {form.deductionType === 'itemized' ? (
@@ -650,7 +601,7 @@ export default function WithholdingCheckup() {
             {r.remaining > 0 ? (
               <Callout
                 label={married
-                  ? `Set the primary earner’s federal withholding to this per paycheck (${r.remaining} left, spouse on pace) to land at $0`
+                  ? `Set the primary earner’s federal withholding to this per paycheck (${r.remaining} left${r.spWages > 0 ? ', spouse on pace' : ''}) to land at $0`
                   : `Set federal withholding to this per paycheck (${r.remaining} left) to land at $0`}
                 value={money(r.targetPerCheck)}
                 rightLabel={married ? 'Current per paycheck (primary)' : 'Current per paycheck'}
@@ -665,6 +616,15 @@ export default function WithholdingCheckup() {
                 rightLabel="Minimum to avoid an underpayment penalty (90% test)"
                 rightValue={r.penaltyDeMinimis ? 'None — under $1,000' : money(r.extraToSafeHarbor)}
                 tone={r.penaltyShortfall > 0 ? 'warn' : 'good'}
+              />
+            ) : null}
+            {sourceCallouts.length ? (
+              <Callout
+                label={sourceCallouts[0].label}
+                value={sourceCallouts[0].value}
+                rightLabel={sourceCallouts[1]?.label}
+                rightValue={sourceCallouts[1]?.value}
+                tone="good"
               />
             ) : null}
             {r.remaining > 0 && !owes && r.reducePerCheck > 0 ? (
@@ -690,12 +650,17 @@ export default function WithholdingCheckup() {
                   {r.bonus > 0 ? <ResultRow label="Bonus or other wages still expected" value={r.bonus} /> : null}
                   {married && r.projSpouseWages > 0 ? <ResultRow label="Projected wages (spouse)" value={r.projSpouseWages} /> : null}
                   {r.other > 0 ? <ResultRow label="Other income" value={r.other} /> : null}
-                  <ResultRow label="Deduction" value={-r.deduction} sub />
+                  {r.retDist > 0 ? <ResultRow label="IRA, pension & annuity distributions" value={r.retDist} /> : null}
+                  {r.ssBenefits > 0 ? <ResultRow label={`Taxable Social Security (${percent((r.ssTaxable / r.ssBenefits) * 100, 0)} of ${money(r.ssBenefits)})`} value={r.ssTaxable} /> : null}
+                  {r.adjustments > 0 ? <ResultRow label="Adjustments to income" value={-r.adjustments} sub /> : null}
+                  <ResultRow label={r.senior > 0 ? 'Deductions, including the senior deduction' : 'Deduction'} value={-(r.deduction + r.senior)} sub />
                   <ResultRow label="Taxable income" value={r.taxable} />
                   <ResultRow label={`Federal tax (marginal ${percent(r.marginal * 100, 0)})`} value={r.grossTax} />
                   {r.credits > 0 ? <ResultRow label="Credits" value={-r.credits} sub /> : null}
                   <ResultRow label="Projected tax" value={r.projTax} total />
-                  <ResultRow label="Projected withholding (current pace)" value={r.projWithholding} />
+                  <ResultRow label="Projected withholding (current pace)" value={r.wageWithholding} />
+                  {r.ssWH > 0 ? <ResultRow label="Withheld from Social Security" value={r.ssWH} /> : null}
+                  {r.retWH > 0 ? <ResultRow label="Withheld from retirement distributions" value={r.retWH} /> : null}
                 </>
               )}
               {r.estPayments > 0 ? <ResultRow label="Estimated payments" value={r.estPayments} sub /> : null}
@@ -708,14 +673,7 @@ export default function WithholdingCheckup() {
               <div className="panel-title" style={{ border: 'none', paddingBottom: 6, marginBottom: 12 }}>
                 Covering the projected tax
               </div>
-              <StackedBar
-                data={[
-                  { label: 'Withheld to date', value: r.ytdWH + r.spWH, color: TONE.navy },
-                  { label: 'Remaining paychecks (current pace)', value: r.projWithholding - r.ytdWH - r.spWH, color: TONE.accent },
-                  ...(r.estPayments > 0 ? [{ label: 'Estimated payments', value: r.estPayments, color: TONE.debt }] : []),
-                  ...(owes ? [{ label: 'Shortfall', value: r.gap, color: TONE.tax }] : []),
-                ]}
-              />
+              <StackedBar data={coverageData} />
             </div>
             <div className="report-footer">Prepared for discussion with Grott Luker &amp; Co.</div>
           </section>
