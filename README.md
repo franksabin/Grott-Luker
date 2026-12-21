@@ -103,6 +103,10 @@ npx wrangler secret put CPA_PASSCODE
 npm run build && npx wrangler deploy
 ```
 
+Pushes to `main` on franksabin/Grott-Luker deploy automatically through Cloudflare Workers Builds
+(connected Dec 21, 2026; build `npm run build`, deploy `npx wrangler deploy`). Run the command above only to
+deploy by hand.
+
 ### Local development
 
 `wrangler dev` depends on workerd, which has no win32-arm64 build, so it will not
