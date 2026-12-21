@@ -107,6 +107,9 @@ Pushes to `main` on franksabin/Grott-Luker deploy automatically through Cloudfla
 (connected Dec 21, 2026; build `npm run build`, deploy `npx wrangler deploy`). Run the command above only to
 deploy by hand.
 
+To confirm a push went live, open the grott-luker Worker's **Deployments** tab in Cloudflare: a
+Workers Builds deploy shows the commit message from `main`, while a hand deploy shows "Manually deployed".
+
 ### Local development
 
 `wrangler dev` depends on workerd, which has no win32-arm64 build, so it will not
