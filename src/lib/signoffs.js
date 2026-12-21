@@ -47,6 +47,20 @@ export const MATH_CHANGES = {
       keepsApprovals: true,
     },
   ],
+  'withholding-checkup': [
+    {
+      at: '2026-12-21T00:00:00-05:00',
+      label: 'Dec 21, 2026',
+      extent: 'correction',
+      done: [
+        'From Jeff’s review: “Paychecks this year” can be changed (27 biweekly or 53 weekly in some years); a new line for adjustments to income (HSA outside payroll, deductible IRA); and Social Security and IRA, pension and annuity distributions each with their own withholding.',
+        'Taxable Social Security uses the provisional-income test. When the client owes, the result also shows the W-4V rate on Social Security and the W-4R / W-4P rate on distributions that would cover the gap.',
+        'New “Age 65 or older” choice applies the additional standard deduction and the senior deduction.',
+        'Fixed: an itemized total below the standard deduction was used as entered, overstating tax; the standard deduction is now used, as the page said. With the new fields blank, every other figure is unchanged.',
+      ],
+      keepsApprovals: false, // no reviews have been given on this tool yet
+    },
+  ],
 }
 
 // The version a review is stamped with when it is given: the tool's current change, or 'original' when no change has been recorded.
