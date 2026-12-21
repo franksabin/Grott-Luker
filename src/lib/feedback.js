@@ -55,9 +55,9 @@ export const CPA_TOOL_SPECS = {
   'withholding-checkup': {
     quick: "From a mid-year pay stub to the W-4 adjustment that avoids an April surprise.",
     model:
-      'Annualizes year-to-date pay stubs by pay frequency, projects the full-year tax with deductions, credits, other income, and any bonus still coming, compares it with withholding on its current pace plus estimated payments, and turns the gap into a W-4 Step 4(c) amount per remaining paycheck. Also shows the minimum to clear the 90% safe harbor.',
-    inputs: ['Filing status and pay frequency', 'Pay periods paid so far', 'YTD wages and federal withholding, for each spouse', 'Bonus or other wages still expected', 'Other income, deductions (standard or itemized), credits, estimated payments'],
-    outputs: ['Projected full-year tax and marginal rate', 'Projected withholding at the current pace', 'Balance due or refund at filing', 'Extra withholding per paycheck to close the gap, or how much to reduce it', 'Minimum per paycheck to avoid a penalty'],
+      'Annualizes year-to-date pay stubs by pay frequency, projects the full-year tax with Social Security (taxable share by the provisional-income test), retirement distributions, adjustments, deductions, credits, other income, and any bonus still coming, compares it with withholding on its current pace plus what is withheld from Social Security and distributions and any estimated payments, and turns the gap into a W-4 Step 4(c) amount per remaining paycheck. Also shows the minimum to clear the 90% safe harbor.',
+    inputs: ['Filing status, pay frequency, and paychecks this year (27 or 53 in some years)', 'Pay periods paid so far', 'YTD wages and federal withholding, for each spouse', 'Social Security and IRA, pension and annuity distributions, with what is withheld from each', 'Age 65 or older', 'Bonus or other wages still expected', 'Other income, adjustments to income (HSA, IRA), deductions (standard or itemized), credits, estimated payments'],
+    outputs: ['Projected full-year tax and marginal rate', 'Projected withholding at the current pace', 'Balance due or refund at filing', 'Extra withholding per paycheck to close the gap, or how much to reduce it', 'Minimum per paycheck to avoid a penalty', 'When the client owes: the W-4V rate on Social Security and the W-4R / W-4P rate on distributions that would cover the gap instead'],
   },
   'capital-gains-harvesting': {
     quick: "Room left in the 0% and 15% brackets, and what harvesting losses against planned gains saves.",
