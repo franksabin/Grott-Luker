@@ -1,5 +1,5 @@
 {
-  "recorded": "2026-11-18",
+  "recorded": "2026-12-21",
   "tools": {
     "exchange-1031": {
       "lib/exchange1031.js": "f99ce9c800e3",
@@ -35,7 +35,8 @@
     },
     "withholding-checkup": {
       "lib/format.js": "e0faa59d891b",
-      "lib/tax.js": "e7bcf8638c1e"
+      "lib/tax.js": "e7bcf8638c1e",
+      "lib/withholding.js": "feda0ffd166d"
     },
     "owner-comp": {
       "lib/format.js": "e0faa59d891b",
