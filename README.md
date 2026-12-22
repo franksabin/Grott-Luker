@@ -99,13 +99,12 @@ npx wrangler d1 execute grott-luker-snapshots --remote --file=./schema.sql
 npx wrangler secret put CPA_PASSCODE
 ```
 
-```bash
-npm run build && npx wrangler deploy
-```
-
 Pushes to `main` on franksabin/Grott-Luker deploy automatically through Cloudflare Workers Builds
-(connected Dec 21, 2026; build `npm run build`, deploy `npx wrangler deploy`). Run the command above only to
-deploy by hand.
+(connected Dec 21, 2026; build `npm run build`, deploy `npx wrangler deploy`).
+
+**Do not deploy with Wrangler from your own computer.** A hand deploy publishes whatever is in that local
+folder, not what is on `main`, so it can put an older version of the calculators live while GitHub and the
+reviewers' sign-offs describe another. Every change goes to `main`; Cloudflare builds and publishes it.
 
 To confirm a push went live, open the grott-luker Worker's **Deployments** tab in Cloudflare: a
 Workers Builds deploy shows the commit message from `main`, while a hand deploy shows "Manually deployed".
